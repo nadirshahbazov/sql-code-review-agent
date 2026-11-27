@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sql-code-review-agent"
+version = "0.1.0"
+description = "Review SQL and Git diffs statically with dialect-aware rules, evidence and SARIF."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.165.0,<0.166",
+    "pydantic>=2.14.4,<3",
+    "httpx>=0.29.0,<0.30",
+    "uvicorn>=0.54.0,<0.55",
+    "python-multipart>=0.0.34,<0.1",
+    "sqlglot>=30.35.0,<31",
+    "PyYAML>=6.0.4,<7",
+]
+
+[project.scripts]
+sql-review = "sql_review_agent.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.6,<0.18",
+    "pytest-playwright>=0.10.0,<0.11",
+    "playwright>=1.65.2,<1.66",
+    "jsonschema>=4.26.0,<5",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sql_review_agent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"evals/fixtures/cases.json" = "sql_review_agent/data/benchmark.json"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/evals", "/examples", "/docs", "/scripts", "/.github", "/.env.example", "/.gitignore", "/.dockerignore", "/*.md", "/LICENSE", "/Dockerfile", "/compose.yaml", "/Makefile", "/pyproject.toml", "/uv.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["e2e: browser test against the locally served application"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

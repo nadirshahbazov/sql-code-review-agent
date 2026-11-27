@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Install locked Python dependencies
+        run: uv sync --frozen --group dev
+      - name: Install Chromium
+        run: uv run --frozen playwright install --with-deps chromium
+      - name: Lint and format
+        run: |
+          uv run --frozen ruff check .
+          uv run --frozen ruff format --check .
+      - name: Tests including browser workflows
+        run: uv run --frozen pytest
+      - name: Offline evaluation
+        run: uv run --frozen python evals/run.py
+      - name: CLI and distributions
+        run: |
+          uv run --frozen sql-review --help
+          uv run --frozen sql-review demo
+          uv run --frozen sql-review file examples/valid_ratio.sql --dialect postgres --format sarif
+          uv build
+      - name: Container smoke test
+        run: sh scripts/container-smoke.sh

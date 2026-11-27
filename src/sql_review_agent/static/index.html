@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Code Review Agent</title>
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/review.css">
+  <script src="/static/review.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#review-form">Skip to review inputs</a>
+  <header class="site-header">
+    <div class="container">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">SQL</span> SQL Code Review Agent</a>
+      <nav class="row" aria-label="Documentation"><span class="mode" id="header-mode">Offline rules</span><a href="/docs">API documentation</a></nav>
+    </div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">Review SQL changes</h1>
+      <p class="lede">Inspect findings, verify their source and export a review. Submitted SQL stays unexecuted.</p>
+    </section>
+    <div class="workspace">
+      <section class="panel input-panel" aria-labelledby="input-title">
+        <h2 id="input-title">Review input</h2>
+        <div class="sample-controls" aria-label="Load an example">
+          <button type="button" class="secondary" data-example="null">NULL comparison</button>
+          <button type="button" class="secondary" data-example="join">Join contract</button>
+          <button type="button" class="secondary" data-example="valid">Valid ratio</button>
+        </div>
+        <form id="review-form" class="stack">
+          <div class="settings">
+            <div>
+              <label for="input-kind">Input</label>
+              <select id="input-kind"><option value="sql">SQL</option><option value="diff">Unified diff</option></select>
+            </div>
+            <div>
+              <label for="dialect">Dialect</label>
+              <select id="dialect"><option value="postgres">PostgreSQL</option><option value="oracle">Oracle</option><option value="trino">Trino</option></select>
+            </div>
+          </div>
+          <div class="stack compact" id="sql-input">
+            <div>
+              <label for="sql-source">SQL text</label>
+              <textarea id="sql-source" rows="9" spellcheck="false" maxlength="1048576" placeholder="SELECT customer_id FROM customers;"></textarea>
+            </div>
+            <div>
+              <label for="sql-files">Or upload .sql files</label>
+              <input type="file" id="sql-files" accept=".sql" multiple>
+              <p id="loaded-files" class="hint" role="status"></p>
+            </div>
+          </div>
+          <div class="stack compact" id="diff-input" hidden>
+            <div>
+              <label for="diff-source">Unified diff</label>
+              <textarea id="diff-source" rows="9" spellcheck="false" maxlength="1048576" placeholder="Paste a unified diff"></textarea>
+            </div>
+            <details>
+              <summary>Complete base and head files</summary>
+              <p class="hint">Supply both sets when you have them. The review uses file names from the diff.</p>
+              <label for="base-files">Base .sql files</label>
+              <input type="file" id="base-files" accept=".sql" multiple>
+              <label for="head-files">Head .sql files</label>
+              <input type="file" id="head-files" accept=".sql" multiple>
+            </details>
+          </div>
+          <p class="hint limits">Up to 1 MiB of UTF-8 input, 50 SQL files and 20,000 lines.</p>
+          <details id="configuration">
+            <summary>Review settings and schema</summary>
+            <div class="stack compact">
+              <div>
+                <label for="review-mode">Mode</label>
+                <select id="review-mode">
+                  <option value="demo">Offline rules</option>
+                  <option value="openai_compatible" disabled>Live AI</option>
+                </select>
+                <p id="provider-status" class="hint">Checking provider configuration…</p>
+                <p id="live-disclosure" class="notice" hidden>Live review sends the selected SQL, schema and contracts to the configured provider.</p>
+              </div>
+              <div>
+                <label for="metadata">Schema and contracts (JSON)</label>
+                <textarea id="metadata" rows="4" spellcheck="false" maxlength="262144" placeholder='{"schema_version":"1.0","tables":{},"contracts":[]}'></textarea>
+              </div>
+              <div>
+                <label for="gate-threshold">Gate severity threshold</label>
+                <select id="gate-threshold">
+                  <option value="error">Error</option>
+                  <option value="warning">Warning</option>
+                  <option value="info">Info</option>
+                  <option value="none">Disabled</option>
+                </select>
+              </div>
+            </div>
+          </details>
+          <div class="actions">
+            <button type="submit" id="review-button">Run review</button>
+            <button type="button" class="secondary" id="reset-button">Reset</button>
+          </div>
+          <p role="alert" id="error" hidden></p>
+        </form>
+      </section>
+      <section class="panel result-panel" aria-labelledby="result-title">
+        <div class="toolbar result-header">
+          <h2 id="result-title">Review result</h2>
+          <div class="actions" id="export-actions" hidden>
+            <a class="button secondary" id="export-json" download>JSON</a>
+            <a class="button secondary" id="export-markdown" download>Markdown</a>
+            <a class="button secondary" id="export-sarif" download>SARIF</a>
+            <button class="danger" type="button" id="delete-review">Delete</button>
+          </div>
+        </div>
+        <p id="progress" role="status" class="hint"></p>
+        <div id="empty" class="empty-state">
+          <h3>Waiting for a review</h3>
+          <p>Load an example, paste SQL or upload a file. Findings will link to the lines they describe.</p>
+        </div>
+        <div id="result" class="stack" hidden>
+          <div class="summary-strip" aria-label="Review summary" id="review-summary"></div>
+          <ul id="diagnostics" class="diagnostics" hidden></ul>
+          <section aria-labelledby="source-title" id="source-section">
+            <div class="toolbar">
+              <h3 id="source-title">Source</h3>
+              <label for="source-select" class="visually-hidden">Source file and side</label>
+              <select id="source-select"></select>
+            </div>
+            <p id="source-coverage" class="hint"></p>
+            <pre id="source-preview" tabindex="0" aria-label="Numbered SQL source"></pre>
+          </section>
+          <section aria-labelledby="findings-title">
+            <h3 id="findings-title">Findings</h3>
+            <fieldset class="filter-row">
+              <legend class="visually-hidden">Filter findings</legend>
+              <label><input type="checkbox" value="confirmed" checked> Confirmed</label>
+              <label><input type="checkbox" value="risk" checked> Risks</label>
+              <label><input type="checkbox" value="insufficient_evidence" checked> Uncertain</label>
+              <label><input type="checkbox" value="llm" checked> AI suggestions</label>
+              <label><input type="checkbox" value="suppressed"> Suppressed</label>
+            </fieldset>
+            <div id="findings" class="stack compact"></div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

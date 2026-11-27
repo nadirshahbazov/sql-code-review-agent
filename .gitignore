@@ -1,0 +1,23 @@
+# Python and tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+
+# Local configuration and generated user data
+.env
+.env.*
+!.env.example
+artifacts/
+demo-output/
+agent-data/
+data-local/
+BUILD_STATUS.local.md

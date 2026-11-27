@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+.env*
+BUILD_STATUS.local.md
+tests
+test-results
+docs/screenshots
+artifacts
+demo-output
+agent-data
+data-local
+dist
+build

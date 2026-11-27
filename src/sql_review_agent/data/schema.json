@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "tables": {
+    "customers": {
+      "columns": {
+        "customer_id": {"type": "integer", "nullable": false},
+        "name": {"type": "text", "nullable": true}
+      },
+      "unique_keys": [["customer_id"]]
+    },
+    "orders": {
+      "columns": {
+        "customer_id": {"type": "integer", "nullable": false},
+        "amount": {"type": "decimal", "nullable": false},
+        "status": {"type": "text", "nullable": true}
+      }
+    }
+  },
+  "contracts": [
+    {
+      "id": "C-001",
+      "file": "reports/customer_totals.sql",
+      "description": "Keep customers with no matching orders",
+      "preserve_unmatched_aliases": ["c"]
+    }
+  ]
+}
