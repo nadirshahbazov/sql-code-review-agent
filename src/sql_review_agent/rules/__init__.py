@@ -706,9 +706,18 @@ def division(ctx, node):
 
 
 def union_arity(ctx, node):
+    if node.args.get("by_name") or node.args.get("on"):
+        ctx.diagnostic(
+            "SET_ALIGNMENT_UNSUPPORTED",
+            "This UNION matches projections by name. SET001 checks positional UNION arity.",
+        )
+        return
+
     def fixed(query):
         query = query.this if isinstance(query, exp.Subquery) else query
         if isinstance(query, exp.Union):
+            if query.args.get("by_name") or query.args.get("on"):
+                return None
             a, b = fixed(query.this), fixed(query.expression)
             return a if a == b else None
         if not isinstance(query, exp.Select) or any(item.is_star for item in query.expressions):
@@ -802,7 +811,7 @@ def run_rules(statement, metadata, enabled, table_index):
             not_in(ctx, node)
         elif isinstance(node, exp.Div):
             division(ctx, node)
-        elif isinstance(node, exp.Union):
+        elif isinstance(node, exp.Union) and "SET001" in enabled:
             union_arity(ctx, node)
         elif isinstance(node, (exp.Update, exp.Delete)) and not node.args.get("where"):
             ctx.emit(

@@ -27,6 +27,16 @@ def git(repo, *arguments):
     ).stdout.strip()
 
 
+def test_cli_accepts_explicit_sql_in_a_parent_directory(tmp_path):
+    (tmp_path / "inventory.sql").write_text("SELECT 1;", encoding="utf-8")
+    work = tmp_path / "child"
+    work.mkdir()
+    result = run("file", "../inventory.sql", "--dialect", "postgres", "--format", "json", cwd=work)
+    assert result.returncode == 0, result.stderr
+    (source,) = json.loads(result.stdout)["source_manifest"]
+    assert source["path"] == "inventory.sql"
+
+
 def test_cli_uses_same_findings_and_returns_distinct_exit_codes(tmp_path):
     text = "SELECT customer_id\nFROM customers\nWHERE name = NULL;"
     file = tmp_path / "example.sql"

@@ -145,7 +145,8 @@ def file_request(args, common):
         raise AppError("file_limit", "Review at most 50 SQL files.", status_code=413)
     for name in args.files:
         source = Path(name)
-        path = args.path or (source.name if source.is_absolute() else source.as_posix())
+        relative_label = not source.is_absolute() and ".." not in source.parts
+        path = args.path or (source.as_posix() if relative_label else source.name)
         content = read_text(source, MAX_SOURCE - size)
         size += len(content.encode("utf-8"))
         files.append(FileInput(path=path, content=content))

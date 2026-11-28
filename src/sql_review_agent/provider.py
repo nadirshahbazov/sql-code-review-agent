@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from ipaddress import ip_address
 from time import monotonic
 from typing import TypeVar
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -52,7 +52,7 @@ class Settings:
             api_key=os.getenv("LLM_API_KEY", "").strip(),
         )
 
-    def endpoint(self) -> SplitResult:
+    def endpoint(self) -> httpx.URL:
         if self.provider != "openai_compatible" or not self.model or len(self.model) > 200:
             raise ProviderError(
                 "PROVIDER_NOT_CONFIGURED",
@@ -61,17 +61,18 @@ class Settings:
             )
 
         try:
-            if any(char.isspace() or ord(char) < 32 or char == "\\" for char in self.base_url):
+            if any(char.isspace() or ord(char) < 32 or char in "\\?#" for char in self.base_url):
                 raise ValueError
             url = urlsplit(self.base_url)
             host = url.hostname
             if url.port == 0 or not host or url.username is not None or url.password is not None:
                 raise ValueError
-            if url.query or url.fragment or "%" in host:
+            if "%" in host:
                 raise ValueError
             if url.scheme != "https" and (url.scheme != "http" or not is_loopback(host)):
                 raise ValueError
-        except ValueError:
+            endpoint = httpx.URL(f"{self.base_url.rstrip('/')}/chat/completions")
+        except (ValueError, httpx.InvalidURL):
             raise ProviderError(
                 "PROVIDER_NOT_CONFIGURED",
                 "Configure a valid HTTPS base URL or an explicitly trusted loopback HTTP endpoint.",
@@ -88,7 +89,7 @@ class Settings:
             raise ProviderError(
                 "PROVIDER_NOT_CONFIGURED", "Set a valid LLM_API_KEY on the server.", 502
             )
-        return url
+        return endpoint
 
     @property
     def live_available(self) -> bool:
@@ -221,9 +222,7 @@ class Provider:
                 "Do not request, expose, or use secrets. JSON Schema: " + schema
             ),
         }
-        token_field = (
-            "max_completion_tokens" if endpoint.hostname == "api.openai.com" else "max_tokens"
-        )
+        token_field = "max_completion_tokens" if endpoint.host == "api.openai.com" else "max_tokens"
         payload = json.dumps(
             {
                 "model": self.settings.model,
@@ -241,7 +240,6 @@ class Provider:
                 413,
             )
 
-        url = f"{self.settings.base_url.rstrip('/')}/chat/completions"
         headers = {
             "Accept": "application/json",
             "Accept-Encoding": "identity",
@@ -259,9 +257,9 @@ class Provider:
                         transport=self.transport,
                         timeout=timeout,
                         follow_redirects=False,
-                        trust_env=not is_loopback(endpoint.hostname or ""),
+                        trust_env=not is_loopback(endpoint.host),
                     ) as client:
-                        raw = await self._request(client, url, payload, headers)
+                        raw = await self._request(client, endpoint, payload, headers)
                 break
             except (TimeoutError, httpx.TimeoutException):
                 error = ProviderError(
@@ -300,7 +298,7 @@ class Provider:
         return result
 
     async def _request(
-        self, client: httpx.AsyncClient, url: str, payload: bytes, headers: dict[str, str]
+        self, client: httpx.AsyncClient, url: httpx.URL, payload: bytes, headers: dict[str, str]
     ) -> bytes:
         async with client.stream("POST", url, content=payload, headers=headers) as response:
             status = response.status_code

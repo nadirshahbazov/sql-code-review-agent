@@ -153,6 +153,31 @@ def test_incomplete_diff_displays_hunk_coverage(page, app_url):
     expect(page.get_by_text("Gate passed", exact=True)).to_have_count(0)
 
 
+def test_complete_diff_upload_resolves_nested_git_quoted_unicode_filename(page, app_url):
+    page.goto(app_url)
+    page.get_by_label("Input", exact=True).select_option("diff")
+    page.get_by_label("Unified diff").fill(
+        '--- "a/reports/\\303\\251vidence.sql"\n'
+        '+++ "b/reports/\\303\\251vidence.sql"\n'
+        "@@ -1 +1 @@\n"
+        "-SELECT 1;\n"
+        "+SELECT x FROM reports WHERE x = NULL;\n"
+    )
+    for label, content in (
+        ("Base .sql files", b"SELECT 1;\n"),
+        ("Head .sql files", b"SELECT x FROM reports WHERE x = NULL;\n"),
+    ):
+        page.get_by_label(label, exact=True).set_input_files(
+            {"name": "évidence.sql", "mimeType": "text/plain", "buffer": content}
+        )
+    page.get_by_role("button", name="Run review").click()
+    expect(page.get_by_text("Gate failed", exact=True)).to_be_visible()
+    expect(page.get_by_text("introduced", exact=True)).to_be_visible()
+    page.get_by_role("button", name="reports/évidence.sql · line 1").click()
+    expect(page.locator("#source-preview mark")).to_have_text("x = NULL")
+    expect(page.locator("#source-coverage")).to_contain_text("Changed lines 1")
+
+
 def test_suppression_exports_the_reason(page, app_url):
     page.goto(app_url)
     page.get_by_role("button", name="NULL comparison", exact=True).click()

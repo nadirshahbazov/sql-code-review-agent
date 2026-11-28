@@ -160,3 +160,26 @@ def test_suppression_reason_remains_visible_in_all_export_formats():
     exported = json.loads(json_report(report))
     assert exported["suppressed_findings"][0]["suppression"]["reason"] == reason
     assert exported["counts"]["suppressed"] == 1
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 AS shared, 2 AS extra UNION ALL CORRESPONDING SELECT 3 AS shared",
+        "SELECT 1 UNION ALL (SELECT 2 AS shared, 3 AS extra "
+        "UNION ALL CORRESPONDING SELECT 4 AS shared, 5 AS other)",
+    ],
+)
+def test_trino_name_alignment_does_not_create_a_positional_arity_error(sql):
+    request = SQLRequest(dialect="trino", files=[{"path": "corresponding.sql", "content": sql}])
+    report = review(request)
+    assert report.counts.parsed_statements == 1
+    assert report.coverage == "partial"
+    assert report.gate == "incomplete"
+    assert not any(finding.rule_id == "SET001" for finding in report.findings)
+    assert "SET_ALIGNMENT_UNSUPPORTED" in {item.code for item in report.diagnostics}
+
+    request.enabled_rules = ["NULL001"]
+    selected = review(request)
+    assert selected.coverage == "full"
+    assert selected.gate == "pass"

@@ -6,6 +6,8 @@ The running application publishes [the OpenAPI schema](http://127.0.0.1:8000/ope
 
 A SQL review's `input_kind` is `sql` and its `files` array holds objects containing a repository-relative `path` and UTF-8 SQL `content`. A diff review's `input_kind` is `diff` and its `unified_diff` string contains the patch. For complete diff classification, include both `base_files` and `head_files` arrays, using an empty array for a side with no files and including the full source contents for each changed file on a side where it exists. The diff must agree with these snapshots. SQL paths use forward slashes and a `.sql` extension.
 
+A snapshot can use its filename when it uniquely identifies a changed file on that side. For duplicate filenames, provide their full relative paths through the API or the CLI snapshot directories. The complete review shows changed lines from the verified patch hunks.
+
 Both input types require `dialect`. Optional fields are `metadata`, `mode`, `enabled_rules`, `suppressions` and `fail_on`. Omit `enabled_rules` to run the catalogue. The array must contain at least one rule when supplied. A versioned error response gives `code`, `message`, `details`, `request_id` and `retryable`.
 
 ## Metadata

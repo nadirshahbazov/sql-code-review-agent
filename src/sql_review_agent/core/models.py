@@ -25,7 +25,7 @@ RuleID = Literal[
     "SELECT001",
 ]
 Threshold = Literal["error", "warning", "info", "none"]
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 MAX_SOURCE = 1_048_576
 MAX_METADATA = 262_144
 MAX_LINES = 20_000

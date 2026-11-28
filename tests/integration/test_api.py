@@ -1,4 +1,7 @@
+from importlib.metadata import version
+
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from sql_review_agent.api import Sessions, create_app
@@ -24,7 +27,10 @@ def test_session_enforces_isolation_all_exports_and_actual_delete():
         capabilities = first.get("/api/capabilities").json()
         assert capabilities["dialects"] == ["postgres", "oracle", "trino"]
         assert capabilities["modes"][0]["label"] == "Offline rules"
-        assert first.get("/health").json() == {"status": "ok", "version": "0.1.0"}
+        assert first.get("/health").json() == {
+            "status": "ok",
+            "version": version("sql-code-review-agent"),
+        }
         created = first.post("/api/reviews", json=input_())
         assert created.status_code == 200
         assert "HttpOnly" in created.headers["set-cookie"]
@@ -105,6 +111,32 @@ def test_partial_diff_exposes_changed_ranges_and_cannot_pass():
             "indeterminate",
         )
         assert finding["evidence"][0]["text"] == "x=NULL"
+
+
+def test_partial_diff_keeps_distinct_evidence_on_both_changed_sides():
+    patch = (
+        "--- a/inventory.sql\n+++ b/inventory.sql\n@@ -4 +4 @@\n"
+        "-WHERE previous_count = NULL\n+WHERE current_count = NULL\n"
+    )
+    with client() as api:
+        result = api.post(
+            "/api/reviews",
+            json={
+                "input_kind": "diff",
+                "dialect": "postgres",
+                "unified_diff": patch,
+            },
+        )
+    assert result.status_code == 200
+    report = result.json()
+    assert report["gate"] == "incomplete"
+    assert {
+        (finding["source_side"], finding["diff_classification"], finding["evidence"][0]["text"])
+        for finding in report["findings"]
+    } == {
+        ("base", "indeterminate", "previous_count = NULL"),
+        ("head", "indeterminate", "current_count = NULL"),
+    }
 
 
 def test_failed_live_request_stays_failed_and_keeps_key_private():
@@ -190,3 +222,53 @@ def test_conflicting_dialect_folded_metadata_is_invalid():
         )
     assert result.status_code == 400
     assert result.json()["code"] == "metadata_identifier"
+
+
+def test_complete_diff_keeps_the_supplied_changed_lines_for_identical_text():
+    query = "SELECT x FROM inventory WHERE x = NULL;\n"
+    patch = "--- a/reports/source.sql\n+++ b/reports/source.sql\n@@ -1 +0,0 @@\n-" + query
+    with client() as api:
+        result = api.post(
+            "/api/reviews",
+            json={
+                "input_kind": "diff",
+                "dialect": "postgres",
+                "unified_diff": patch,
+                "base_files": [{"path": "source.sql", "content": query * 2}],
+                "head_files": [{"path": "source.sql", "content": query}],
+            },
+        )
+    assert result.status_code == 200
+    report = result.json()
+    assert report["coverage"] == "full"
+    assert report["gate"] == "pass"
+    base, head = report["source_manifest"]
+    assert base["path"] == head["path"] == "reports/source.sql"
+    assert base["changed_ranges"] == [{"start_line": 1, "end_line": 1}]
+    assert head["changed_ranges"] == []
+    assert {
+        (finding["source_side"], finding["diff_classification"], finding["span"]["start_line"])
+        for finding in report["findings"]
+    } == {("base", "resolved", 1), ("head", "pre_existing", 1)}
+
+
+@pytest.mark.parametrize(
+    "hunks",
+    [
+        "@@ -1 +1 @@\n-SELECT 1;\n+SELECT 2;\n@@ -1 +1 @@\n-SELECT 1;\n+SELECT 3;\n",
+        "@@ -1 +1 @@\n SELECT 1;\n",
+        "@@ -1,0 +1,0 @@\n",
+    ],
+)
+def test_partial_diff_rejects_hunks_without_consistent_change_regions(hunks):
+    with client() as api:
+        result = api.post(
+            "/api/reviews",
+            json={
+                "input_kind": "diff",
+                "dialect": "postgres",
+                "unified_diff": "--- a/example.sql\n+++ b/example.sql\n" + hunks,
+            },
+        )
+    assert result.status_code == 400
+    assert result.json()["code"] == "invalid_diff"

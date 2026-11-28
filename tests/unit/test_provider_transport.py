@@ -80,6 +80,9 @@ def test_demo_default_is_offline(monkeypatch):
         "http://localhost.provider.example/v1",
         "https://user:pass@provider.example/v1",
         "https://provider.example/v1?secret=ignored",
+        "https://provider.example/v1?",
+        "https://provider.example/v1#",
+        "https://☃.example/v1",
         "https://provider.example:bad/v1",
         "https://provider.example\\redirect",
     ],
@@ -87,10 +90,28 @@ def test_demo_default_is_offline(monkeypatch):
 def test_untrusted_endpoint_configuration_is_rejected(base_url):
     settings = replace(LIVE, base_url=base_url)
     assert not settings.live_available
+
+    def no_network(_request):
+        pytest.fail("Invalid configuration should be rejected before any provider request")
+
+    adapter = Provider(settings, max_calls=1, transport=httpx.MockTransport(no_network))
     with pytest.raises(ProviderError) as caught:
-        settings.endpoint()
+        adapter.complete(MESSAGES, Decision)
     assert caught.value.code == "PROVIDER_NOT_CONFIGURED"
     assert base_url not in str(caught.value)
+    assert LIVE.api_key not in str(caught.value)
+    assert adapter.calls == 0
+
+
+def test_endpoint_preserves_an_encoded_path_prefix_and_appends_the_route_once():
+    settings = replace(LIVE, base_url="https://provider.example/gateway%2Fregion/v1/")
+
+    def handler(request):
+        assert request.url.raw_path == b"/gateway%2Fregion/v1/chat/completions"
+        return completion()
+
+    adapter = Provider(settings, max_calls=1, transport=httpx.MockTransport(handler))
+    assert adapter.complete(MESSAGES, Decision).enabled
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
@@ -99,6 +120,7 @@ def test_trusted_loopback_http_endpoint_can_run_without_key(host):
     assert settings.live_available
 
     def handler(request):
+        assert request.url == f"http://{host}:7999/v1/chat/completions"
         assert "authorization" not in request.headers
         return completion()
 

@@ -105,7 +105,68 @@ def acquire(request):
     return sources, renames, Counts(ignored_non_sql=ignored)
 
 
-def classify(base, head, statements, renames, partial):
+def unchanged_lines(source):
+    rows = source_lines(source.content)
+    index = 1
+    for changed in source.changed_ranges:
+        for number in range(index, changed.start_line):
+            yield number, rows[number - 1]
+        index = changed.end_line + 1
+    for number in range(index, len(rows) + 1):
+        yield number, rows[number - 1]
+
+
+def match_unchanged_findings(before, head, sources, renames):
+    base_sources = {source.path: source for source in sources if source.side == "base"}
+    line_maps = {}
+    for source in sources:
+        if source.side != "head":
+            continue
+        base = base_sources.get(renames.get(source.path, source.path))
+        if base is not None:
+            line_maps[source.path] = {
+                new_number: old_number
+                for (old_number, old_row), (new_number, new_row) in zip(
+                    unchanged_lines(base), unchanged_lines(source)
+                )
+                if old_row == new_row
+            }
+
+    def anchor(item, path, first, last):
+        return (
+            path,
+            first,
+            last,
+            item.span.start_column,
+            item.span.end_column,
+            item._identity[1],
+            item.rule_id,
+            item.severity,
+            item.status,
+        )
+
+    anchors = defaultdict(deque)
+    for key, item in before.items():
+        if item._identity and item.location_precision == "exact":
+            anchors[anchor(item, item.file, item.span.start_line, item.span.end_line)].append(key)
+    for item in head:
+        if not item._identity or item.location_precision != "exact":
+            continue
+        mapping = line_maps.get(item.file, {})
+        first = mapping.get(item.span.start_line)
+        if first is None or any(
+            mapping.get(line) != first + line - item.span.start_line
+            for line in range(item.span.start_line, item.span.end_line + 1)
+        ):
+            continue
+        last = first + item.span.end_line - item.span.start_line
+        key = anchor(item, renames.get(item.file, item.file), first, last)
+        if anchors.get(key):
+            before.pop(anchors[key].popleft())
+            item.diff_classification = "pre_existing"
+
+
+def classify(base, head, statements, renames, partial, sources):
     unparsed = {
         (statement.source.side, statement.source.path)
         for statement in statements
@@ -127,15 +188,7 @@ def classify(base, head, statements, renames, partial):
     if partial:
         for item in [*base, *head]:
             item.diff_classification = "indeterminate"
-        return [item for item in head if changed_span(item, "head")] + [
-            item
-            for item in base
-            if changed_span(item, "base")
-            and not any(
-                candidate.rule_id == item.rule_id and candidate.file == item.file
-                for candidate in head
-            )
-        ]
+        return [item for item in [*head, *base] if changed_span(item, item.source_side)]
 
     def direct_key(item, path):
         return (path, item._identity, item.status, item.severity)
@@ -144,7 +197,10 @@ def classify(base, head, statements, renames, partial):
     fingerprints = {}
     shifted = defaultdict(deque)
     moved = {old: new for new, old in renames.items()}
+    match_unchanged_findings(before, head, sources, renames)
     for item in head:
+        if item.diff_classification == "pre_existing":
+            continue
         path = renames.get(item.file, item.file)
         key = direct_key(item, path)
         if key in before:
@@ -302,7 +358,8 @@ def evaluate_sources(
         diagnostics.extend(notes)
 
     gaps = any(
-        item.code in {"PARSE001", "CONTRACT_UNRESOLVED", "SET_ARITY_UNKNOWN"}
+        item.code
+        in {"PARSE001", "CONTRACT_UNRESOLVED", "SET_ARITY_UNKNOWN", "SET_ALIGNMENT_UNSUPPORTED"}
         for item in diagnostics
     )
     if partial:
@@ -322,7 +379,7 @@ def evaluate_sources(
             Diagnostic(code="NO_CHANGED_SQL", message="No reviewable SQL statements changed.")
         )
     findings = (
-        classify(sides["base"], sides["head"], statements, renames, partial)
+        classify(sides["base"], sides["head"], statements, renames, partial, sources)
         if is_diff
         else sides["head"]
     )

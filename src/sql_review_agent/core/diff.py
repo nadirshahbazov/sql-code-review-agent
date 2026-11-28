@@ -45,10 +45,26 @@ class Hunk:
     head_size: int
     rows: list[str] = field(default_factory=list)
 
+    def offset(self, side):
+        start, size = (
+            (self.base_start, self.base_size)
+            if side == "base"
+            else (self.head_start, self.head_size)
+        )
+        return start - bool(size)
+
+    def changed_lines(self, side):
+        excluded, changed = ("+", "-") if side == "base" else ("-", "+")
+        line = self.offset(side)
+        for row in self.rows:
+            if row[0] != excluded:
+                line += 1
+                if row[0] == changed:
+                    yield line
+
     def snapshot(self, side: str, path: str) -> Source | None:
         begin = max(1, self.base_start if side == "base" else self.head_start)
         removed = "+" if side == "base" else "-"
-        changed = "-" if side == "base" else "+"
         viewed = [row for row in self.rows if row[0] != removed]
         if not viewed:
             return None
@@ -58,9 +74,7 @@ class Hunk:
             complete=False,
             start_line=begin,
             content="\n".join(row[1:] for row in viewed),
-            changed_ranges=to_ranges(
-                begin + index for index, row in enumerate(viewed) if row[0] == changed
-            ),
+            changed_ranges=to_ranges(self.changed_lines(side)),
         )
 
 
@@ -117,6 +131,17 @@ def parse_diff(text: str) -> list[ChangedFile]:
             hunk = Hunk(int(a), int(b or 1), int(c), int(d or 1))
             if (hunk.base_size and hunk.base_start < 1) or (hunk.head_size and hunk.head_start < 1):
                 raise invalid()
+            if (current.base is None and hunk.base_size) or (
+                current.head is None and hunk.head_size
+            ):
+                raise invalid("A /dev/null side of a diff cannot contain source lines.")
+            if current.hunks:
+                previous = current.hunks[-1]
+                if (
+                    hunk.offset("base") < previous.offset("base") + previous.base_size
+                    or hunk.offset("head") < previous.offset("head") + previous.head_size
+                ):
+                    raise invalid("Diff hunks must be ordered and cannot overlap.")
             consumed_base = consumed_head = 0
             while consumed_base < hunk.base_size or consumed_head < hunk.head_size:
                 if index >= len(lines):
@@ -132,6 +157,8 @@ def parse_diff(text: str) -> list[ChangedFile]:
                 if consumed_base > hunk.base_size or consumed_head > hunk.head_size:
                     raise invalid("A hunk's displayed line counts do not match its header.")
                 hunk.rows.append(row)
+            if all(row[0] == " " for row in hunk.rows):
+                raise invalid("Each diff hunk needs at least one added or removed line.")
             current.hunks.append(hunk)
         elif line.startswith(("Binary files ", "GIT binary patch")):
             raise invalid("Pasted binary diffs are unsupported. Provide SQL text or a text diff.")
@@ -179,8 +206,8 @@ def verify_pair(record: ChangedFile, old, new):
     old_lines, new_lines = source_lines(old), source_lines(new)
     previous_old, previous_new = 0, 0
     for hunk in record.hunks:
-        a = hunk.base_start - bool(hunk.base_size)
-        c = hunk.head_start - bool(hunk.head_size)
+        a = hunk.offset("base")
+        c = hunk.offset("head")
         old_rows = [row[1:] for row in hunk.rows if row[0] != "+"]
         new_rows = [row[1:] for row in hunk.rows if row[0] != "-"]
         if (
@@ -200,17 +227,35 @@ def verify_pair(record: ChangedFile, old, new):
         raise invalid("The complete snapshots differ outside the supplied hunks.")
 
 
+def index_snapshots(files, expected_paths):
+    by_name = {}
+    for path in expected_paths:
+        by_name.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    result = {}
+    for file in files or []:
+        path = file.path
+        if path not in expected_paths and "/" not in path:
+            matches = by_name.get(path, [])
+            if len(matches) > 1:
+                raise invalid(
+                    "Snapshot filenames shared by multiple files need their full relative paths."
+                )
+            if matches:
+                path = matches[0]
+        if path in result:
+            raise invalid("Multiple snapshots refer to the same changed SQL file.")
+        result[path] = file.content
+    return result
+
+
 def diff_sources(records, base_files: list[FileInput] | None, head_files: list[FileInput] | None):
     complete = base_files is not None
-    base = {file.path: file.content for file in base_files or []}
-    head = {file.path: file.content for file in head_files or []}
+    sql_records = [record for record in records if is_sql(record.base) or is_sql(record.head)]
+    base = index_snapshots(base_files, {record.base for record in sql_records if record.base})
+    head = index_snapshots(head_files, {record.head for record in sql_records if record.head})
     sources = []
     renames = {}
-    ignored = 0
-    for record in records:
-        if not (is_sql(record.base) or is_sql(record.head)):
-            ignored += 1
-            continue
+    for record in sql_records:
         if record.base and record.head:
             renames[record.head] = record.base
         if not complete:
@@ -231,13 +276,27 @@ def diff_sources(records, base_files: list[FileInput] | None, head_files: list[F
         old = base.pop(record.base, "")
         new = head.pop(record.head, "")
         verify_pair(record, old, new)
-        base_ranges, head_ranges = changed_ranges(old, new)
         if is_sql(record.base):
             sources.append(
-                Source(path=record.base, side="base", content=old, changed_ranges=base_ranges)
+                Source(
+                    path=record.base,
+                    side="base",
+                    content=old,
+                    changed_ranges=to_ranges(
+                        line for hunk in record.hunks for line in hunk.changed_lines("base")
+                    ),
+                )
             )
         if is_sql(record.head):
-            sources.append(Source(path=record.head, content=new, changed_ranges=head_ranges))
+            sources.append(
+                Source(
+                    path=record.head,
+                    content=new,
+                    changed_ranges=to_ranges(
+                        line for hunk in record.hunks for line in hunk.changed_lines("head")
+                    ),
+                )
+            )
     if base or head:
         raise invalid("A supplied snapshot does not correspond to a changed SQL file.")
-    return sources, renames, ignored
+    return sources, renames, len(records) - len(sql_records)

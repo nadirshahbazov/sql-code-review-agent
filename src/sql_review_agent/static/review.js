@@ -67,7 +67,7 @@ function bySize(text) {
   return encoder.encode(text).byteLength;
 }
 
-async function decodeFiles(input, paths = []) {
+async function decodeFiles(input) {
   const files = [...input.files];
   if (files.length > 50 || files.reduce((sum, file) => sum + file.size, 0) > 1048576) {
     throw new Error("Upload up to 50 files and 1 MiB of input.");
@@ -81,21 +81,8 @@ async function decodeFiles(input, paths = []) {
       throw new Error("Upload SQL encoded as UTF-8.");
     }
     if (content.includes("\u0000")) throw new Error("Upload text without NUL characters.");
-    const matches = paths.filter((path) => path.split("/").at(-1) === file.name);
-    if (matches.length > 1) throw new Error("Snapshot filenames need unique matching paths in the diff.");
-    return {path: matches[0] ?? file.name, content};
+    return {path: file.name, content};
   }));
-}
-
-function snapshotPaths(diff, side) {
-  const prefix = side === "base" ? "--- " : "+++ ";
-  const strip = side === "base" ? "a/" : "b/";
-  const paths = diff.split("\n")
-    .filter((line) => line.startsWith(prefix))
-    .map((line) => line.slice(4).split("\t", 1)[0].trim())
-    .filter((path) => path !== "/dev/null")
-    .map((path) => path.startsWith(strip) ? path.slice(2) : path);
-  return [...new Set(paths)];
 }
 
 function readMetadata() {
@@ -130,8 +117,8 @@ async function buildRequest() {
     const diff = $("diff-source").value;
     if (!diff.trim()) throw new Error("Paste a unified diff to run a review.");
     input.unified_diff = diff;
-    const base = await decodeFiles($("base-files"), snapshotPaths(diff, "base"));
-    const head = await decodeFiles($("head-files"), snapshotPaths(diff, "head"));
+    const base = await decodeFiles($("base-files"));
+    const head = await decodeFiles($("head-files"));
     if (base.length || head.length) {
       input.base_files = base;
       input.head_files = head;
@@ -276,7 +263,8 @@ function renderFinding(finding) {
   if (finding.suppression) labels.push("Suppressed");
   if (finding.diff_classification !== "not_applicable") labels.push(human(finding.diff_classification));
   for (const label of labels) flags.append(element("span", label, "pill"));
-  const link = element("button", `${finding.file} · line ${finding.span.start_line}`, "secondary source-link");
+  const side = finding.source_side === "base" ? " · base" : "";
+  const link = element("button", `${finding.file} · line ${finding.span.start_line}${side}`, "secondary source-link");
   link.type = "button";
   link.addEventListener("click", () => revealFinding(finding));
   card.append(flags, element("h4", finding.title, "finding-title"), element("p", finding.explanation), link, findingDetail(finding));

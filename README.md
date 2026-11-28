@@ -40,6 +40,8 @@ Run `uv run sql-review --help` for commands and `--help` on a subcommand for
 its options. The running app provides [local OpenAPI documentation](http://127.0.0.1:8000/docs)
 and [health](http://127.0.0.1:8000/health).
 
+For a reusable assistant review procedure, see the [Skill Scout SQL change example](https://github.com/nadirshahbazov/skill-scout/tree/main/examples/skills/review-sql-change).
+
 ## Docker
 
 ```sh
