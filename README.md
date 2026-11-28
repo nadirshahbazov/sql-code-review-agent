@@ -2,29 +2,61 @@
 
 SQL Code Review Agent statically inspects SQL and SQL diffs. It reports dialect-aware findings with source locations, confidence and test ideas. Use the browser for pasted SQL and diffs, or the CLI for local Git revisions.
 
-![SQL Code Review Agent showing the built-in example](docs/screenshots/workflow.png)
+[Run locally](#start-in-offline-mode) to try a built-in review.
+
+![Offline SQL review showing the highlighted name = NULL predicate, its NULL001 finding and export controls](docs/screenshots/workflow.png)
+
+The built-in example intentionally shows a failed review gate for `name = NULL`.
 
 ## Start in offline mode
 
-Install Python 3.12 and [uv](https://docs.astral.sh/uv/), then run from this repository.
+The app runs on your computer. **Offline rules** is the default and needs no API key.
+
+1. **Install.** With Git, Python 3.12 and `uv` installed, run these commands in a terminal. If you already have the repository, run the last command from its directory. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+   ```sh
+   git clone https://github.com/nadirshahbazov/sql-code-review-agent.git
+   cd sql-code-review-agent
+   uv sync --frozen --no-dev
+   ```
+
+2. **Start the server.** Leave this terminal open while you use the app.
+
+   ```sh
+   uv run --frozen --no-dev sql-review serve
+   ```
+
+   The terminal reports readiness with `Uvicorn running on http://127.0.0.1:8000`.
+
+3. **Run the example.** Copy `http://127.0.0.1:8000` into a browser on the computer
+   running the server. If you started it on a remote machine, use a browser
+   there or run the setup on your computer. Select **NULL comparison**, then
+   **Run review**. The result shows `NULL001`. Select **example.sql · line 3**
+   to highlight the predicate, or choose **JSON**, **Markdown**, or **SARIF**
+   to download the report.
+
+   To find rows with missing names, change `name = NULL` to `name IS NULL` and review again. The join example shows how a preservation contract can change a finding's status.
+
+### If the page does not open
+
+The address `127.0.0.1` points to the computer where you open the browser. Check
+that the server is still running and that the browser uses the port shown in
+the terminal. Add `/health` to the running address for a JSON response containing
+`"status":"ok"`.
+
+If port 8000 is in use, start on port 8002 and open `http://127.0.0.1:8002`
+after the startup line appears.
 
 ```sh
-uv sync --frozen
-uv run sql-review serve --host 127.0.0.1 --port 8000
+uv run --frozen --no-dev sql-review serve --port 8002
 ```
 
-Open [the local application](http://127.0.0.1:8000). The default **Offline rules**
-mode uses deterministic logic and requires no API key. **Live AI** is optional.
+Stop the server with **Ctrl+C** in its terminal.
 
-Select the null-comparison example. The predicate `name = NULL` produces a
-confirmed `NULL001` error. Change it to `name IS NULL` when the intent is to find
-missing names, review the new result and export SARIF. Try the join example to see
-how a supplied preserve-unmatched contract changes the finding's status.
-
-For a command-line demonstration that writes no data to the server:
+Run the offline example directly in your terminal.
 
 ```sh
-uv run sql-review demo
+uv run --frozen --no-dev sql-review demo
 ```
 
 ## CLI and HTTP
@@ -36,9 +68,9 @@ uv run sql-review git --repo /path/to/repo --base main --head HEAD --dialect pos
 uv run sql-review evaluate --suite all --output artifacts/evaluation.json
 ```
 
-Run `uv run sql-review --help` for commands and `--help` on a subcommand for
-its options. The running app provides [local OpenAPI documentation](http://127.0.0.1:8000/docs)
-and [health](http://127.0.0.1:8000/health).
+Run `uv run --frozen --no-dev sql-review --help` for commands and `--help` on a
+subcommand for its options. Add `/docs` to the running server address for its
+OpenAPI documentation.
 
 For a reusable assistant review procedure, see the [Skill Scout SQL change example](https://github.com/nadirshahbazov/skill-scout/tree/main/examples/skills/review-sql-change).
 
